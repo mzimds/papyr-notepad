@@ -1,0 +1,36 @@
+import { describe, expect, it } from 'vitest';
+import { displayTitle, previewOf, transformOffset } from './text';
+
+describe('transformOffset', () => {
+  it('keeps the caret when text is appended after it', () => {
+    expect(transformOffset('hello world', 'hello world!!', 5)).toBe(5);
+  });
+
+  it('shifts the caret when text is inserted before it', () => {
+    expect(transformOffset('hello world', 'oh hello world', 8)).toBe(11);
+  });
+
+  it('shifts the caret back when text before it is removed', () => {
+    expect(transformOffset('abc def ghi', 'abc ghi', 10)).toBe(6);
+  });
+
+  it('moves a caret inside a replaced region to the end of the replacement', () => {
+    expect(transformOffset('abcXYZdef', 'abc12def', 4)).toBe(5);
+  });
+
+  it('is the identity for unchanged text', () => {
+    expect(transformOffset('same', 'same', 2)).toBe(2);
+  });
+});
+
+describe('text helpers', () => {
+  it('falls back to Untitled for blank titles', () => {
+    expect(displayTitle('   ')).toBe('Untitled');
+    expect(displayTitle(' Plan ')).toBe('Plan');
+  });
+
+  it('previews the first non-empty line, truncated', () => {
+    expect(previewOf('\n\n  First line\nsecond')).toBe('First line');
+    expect(previewOf('x'.repeat(100), 10)).toBe(`${'x'.repeat(9)}…`);
+  });
+});
