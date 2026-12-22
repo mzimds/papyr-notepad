@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 
+// These flows run in local mode (no Firebase variables), so they need no network.
+
 test('create, write, reload and find the note again', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: /create a note/i }).click();
@@ -23,7 +25,7 @@ test('create, write, reload and find the note again', async ({ page }) => {
   await expect(content).toHaveValue('Line one\nLine two');
 });
 
-test('syncs edits and presence between tabs of the same browser', async ({ page, context }) => {
+test('syncs edits and presence between tabs', async ({ page, context }) => {
   await page.goto('/');
   await page.getByRole('button', { name: /create a note/i }).click();
   await expect(page).toHaveURL(/\/n\//);

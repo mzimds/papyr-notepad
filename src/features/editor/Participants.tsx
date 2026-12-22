@@ -1,14 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Switch } from '../../components/Switch';
 import { useNow } from '../../hooks/useNow';
-import type { Participant } from '../../services/presence';
+import type { Participant } from '../../types/note';
 
 interface ParticipantsProps {
   self: Participant;
   peers: Participant[];
   demoEnabled: boolean;
   onDemoChange: ((enabled: boolean) => void) | null;
-  supported: boolean;
+  cloud: boolean;
 }
 
 const TYPING_WINDOW_MS = 3_000;
@@ -36,7 +36,7 @@ function Avatar({ participant, size = 'sm' }: { participant: Participant; size?:
   );
 }
 
-export function Participants({ self, peers, demoEnabled, onDemoChange, supported }: ParticipantsProps) {
+export function Participants({ self, peers, demoEnabled, onDemoChange, cloud }: ParticipantsProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -44,7 +44,7 @@ export function Participants({ self, peers, demoEnabled, onDemoChange, supported
   const everyone = [self, ...peers];
   const visible = everyone.slice(0, 3);
   const overflow = everyone.length - visible.length;
-  // Ticks so "editing" indicators fade out even when no new heartbeat arrives.
+  // Ticks so "editing" indicators fade out even when no new update arrives.
   const now = useNow(null, peers.length > 0 ? 1_000 : 60_000);
   const someoneTyping = peers.some((p) => now - p.typingAt < TYPING_WINDOW_MS);
 
@@ -66,6 +66,13 @@ export function Participants({ self, peers, demoEnabled, onDemoChange, supported
       document.removeEventListener('keydown', onKey);
     };
   }, [open]);
+
+  const where = (p: Participant, typing: boolean) => {
+    if (p.isDemo) return 'Simulated in this tab';
+    if (typing) return 'Editing…';
+    if (p.id === self.id) return cloud ? 'You' : 'This tab';
+    return cloud ? 'Viewing' : 'Another tab';
+  };
 
   return (
     <div ref={rootRef} className="relative">
@@ -94,7 +101,7 @@ export function Participants({ self, peers, demoEnabled, onDemoChange, supported
           id={panelId}
           role="region"
           aria-label="People in this note"
-          className="animate-rise z-30 rounded-xl max-sm:fixed max-sm:inset-x-3 max-sm:top-14 sm:absolute sm:right-0 sm:mt-2 sm:w-72 border border-line bg-surface p-1.5 shadow-soft"
+          className="animate-rise z-30 rounded-xl border border-line bg-surface p-1.5 shadow-soft max-sm:fixed max-sm:inset-x-3 max-sm:top-14 sm:absolute sm:right-0 sm:mt-2 sm:w-72"
         >
           <ul className="max-h-64 overflow-y-auto">
             {everyone.map((p) => {
@@ -107,9 +114,7 @@ export function Participants({ self, peers, demoEnabled, onDemoChange, supported
                       {p.name}
                       {p.id === self.id && <span className="font-normal text-muted"> (you)</span>}
                     </div>
-                    <div className="text-[12px] text-muted">
-                      {p.isDemo ? 'Simulated in this tab' : typing ? 'Editing…' : p.id === self.id ? 'This tab' : 'Another tab'}
-                    </div>
+                    <div className="text-[12px] text-muted">{where(p, typing)}</div>
                   </div>
                   {typing && <span className="animate-pulse-dot size-2 rounded-full bg-success" aria-hidden="true" />}
                 </li>
@@ -126,9 +131,9 @@ export function Participants({ self, peers, demoEnabled, onDemoChange, supported
               />
             )}
             <p className={`text-[12px] leading-snug text-muted ${onDemoChange ? 'mt-3' : ''}`}>
-              {supported
-                ? 'Live sync works between tabs of this browser only. Other devices won’t see this note.'
-                : 'This browser can’t sync between tabs. Other devices won’t see this note.'}
+              {cloud
+                ? 'Everyone with this note open sees changes live, on any device.'
+                : 'Live sync works between tabs of this browser only. Other devices won’t see this note.'}
             </p>
           </div>
         </div>

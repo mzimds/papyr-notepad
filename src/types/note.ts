@@ -1,10 +1,7 @@
-/** How people holding the share link may interact with a note (simulated). */
+/** How people holding the share link may interact with a note. */
 export type AccessMode = 'edit' | 'view' | 'disabled';
 
-/**
- * Simulated password protection. Only a salted SHA-256 digest is kept, but it is stored in
- * the browser next to the note itself, so it provides no real protection.
- */
+/** Salted SHA-256 digest of a note password. `hash` is empty when the viewer may not see it. */
 export interface PasswordGate {
   salt: string;
   hash: string;
@@ -12,9 +9,9 @@ export interface PasswordGate {
 
 export interface AccessSettings {
   mode: AccessMode;
-  /** Token embedded in the share link. Rotating it revokes previously shared links. */
+  /** Token embedded in the share link. Rotating it revokes previously shared links. Empty for guests. */
   shareKey: string;
-  /** Keys of links that were explicitly revoked, so we can explain why a link stopped working. */
+  /** Keys of explicitly revoked links (local mode only), to explain why a link stopped working. */
   revokedKeys: string[];
   password: PasswordGate | null;
 }
@@ -32,15 +29,13 @@ export interface Note {
   content: string;
   createdAt: number;
   updatedAt: number;
-  /** Monotonic counter, incremented on every persisted change. */
+  /** Incremented on every persisted change. */
   version: number;
   /** Client (browser tab) that produced the latest change. */
   updatedBy: string;
   access: AccessSettings;
   /** Epoch milliseconds after which the note can no longer be opened, or null. */
   expiresAt: number | null;
-  /** Locally saved revisions, newest first. */
-  revisions: Revision[];
 }
 
 export interface NoteSummary {
@@ -50,21 +45,56 @@ export interface NoteSummary {
   preview: string;
 }
 
-export type NoteLookup =
-  | { status: 'found'; note: Note }
-  | { status: 'not-found' }
-  | { status: 'deleted'; deletedAt: number };
+export type Role = 'owner' | 'edit' | 'view';
 
-export interface NoteContentPatch {
-  title?: string;
-  content?: string;
+export type BlockReason = 'expired' | 'disabled' | 'revoked' | 'invalid-link' | 'password';
+
+export interface OpenRequest {
+  /** Share key from the URL (`?k=`). */
+  key: string | null;
+  /** Password typed by a guest, if the note asks for one. */
+  password?: string;
+  /** Owner previewing the guest experience. */
+  asGuest?: boolean;
 }
+
+export type OpenResult =
+  | { status: 'open'; note: Note; role: Role }
+  | { status: 'blocked'; reason: BlockReason; expiresAt: number | null; isOwner: boolean; passwordRejected?: boolean }
+  | { status: 'not-found' }
+  | { status: 'deleted'; deletedAt: number }
+  | { status: 'error' };
+
+export interface NoteContent {
+  title: string;
+  content: string;
+}
+
+export type NoteContentPatch = Partial<NoteContent>;
 
 export interface AccessPatch {
   mode?: AccessMode;
-  password?: PasswordGate | null;
+  /** A new password, or null to remove it. */
+  password?: string | null;
 }
 
 export type NoteChangeEvent =
-  | { type: 'updated'; note: Note }
-  | { type: 'deleted'; id: string; deletedAt: number };
+  | { type: 'content'; note: Note }
+  /** Permissions, expiration or membership changed: the note should be re-opened. */
+  | { type: 'access' }
+  | { type: 'deleted'; deletedAt: number };
+
+export interface Participant {
+  id: string;
+  name: string;
+  color: string;
+  /** Epoch ms of the last keystroke, used for the "editing" indicator. */
+  typingAt: number;
+  lastSeen: number;
+  isDemo?: boolean;
+}
+
+export interface PresenceHandle {
+  update(self: Participant): void;
+  leave(): void;
+}

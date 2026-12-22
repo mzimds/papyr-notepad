@@ -1,34 +1,34 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { PresenceChannel, type Participant } from '../services/presence';
+import { useServices } from '../app/context';
+import type { Participant, PresenceHandle } from '../types/note';
 
 const TYPING_THROTTLE_MS = 1_000;
 
-/** Tracks other tabs of this browser that have the same note open. */
+/** Tracks other people (or tabs) that have the same note open. */
 export function usePresence(noteId: string, self: Participant) {
+  const { repository } = useServices();
   const [peers, setPeers] = useState<Participant[]>([]);
-  const channelRef = useRef<PresenceChannel | null>(null);
+  const handleRef = useRef<PresenceHandle | null>(null);
   const lastTypingRef = useRef(0);
-  const supported = typeof BroadcastChannel === 'function';
 
   useEffect(() => {
-    const channel = new PresenceChannel(noteId, self, setPeers);
-    channelRef.current = channel;
-    channel.start();
-    const leave = () => channel.stop();
+    const handle = repository.joinPresence(noteId, self, setPeers);
+    handleRef.current = handle;
+    const leave = () => handle.leave();
     window.addEventListener('pagehide', leave);
     return () => {
       window.removeEventListener('pagehide', leave);
-      channel.stop();
-      channelRef.current = null;
+      handle.leave();
+      handleRef.current = null;
     };
-  }, [noteId, self]);
+  }, [noteId, self, repository]);
 
   const notifyTyping = useCallback(() => {
     const now = Date.now();
     if (now - lastTypingRef.current < TYPING_THROTTLE_MS) return;
     lastTypingRef.current = now;
-    channelRef.current?.update({ ...self, typingAt: now });
+    handleRef.current?.update({ ...self, typingAt: now });
   }, [self]);
 
-  return { peers, notifyTyping, supported };
+  return { peers, notifyTyping };
 }

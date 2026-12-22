@@ -1,26 +1,20 @@
-import type { Note } from '../types/note';
+import type { BlockReason, Note, Role } from '../types/note';
 
-export type BlockReason = 'expired' | 'disabled' | 'revoked' | 'invalid-link' | 'password';
-
-export type AccessDecision =
-  | { kind: 'owner' }
-  | { kind: 'edit' }
-  | { kind: 'view' }
-  | { kind: 'blocked'; reason: BlockReason };
+export type AccessDecision = { kind: Role } | { kind: 'blocked'; reason: BlockReason };
 
 export interface AccessContext {
-  /** Whether this browser created the note (and the user is not previewing as a guest). */
+  /** Whether the visitor owns the note (and is not previewing as a guest). */
   isOwner: boolean;
   /** Share key from the URL, if any. */
   key: string | null;
-  /** Whether the simulated password has been entered in this session. */
+  /** Whether the password has been entered in this session. */
   unlocked: boolean;
   now: number;
 }
 
 /**
- * Simulated access control. This runs entirely in the browser that already holds the note, so
- * it demonstrates the intended UX but cannot protect content from anyone with device access.
+ * Access rules in one place. The local adapter enforces them in the browser (simulation);
+ * the cloud adapter mirrors them in `database.rules.json`, where the server enforces them.
  */
 export function resolveAccess(note: Note, ctx: AccessContext): AccessDecision {
   if (isExpired(note, ctx.now)) return { kind: 'blocked', reason: 'expired' };
@@ -34,6 +28,6 @@ export function resolveAccess(note: Note, ctx: AccessContext): AccessDecision {
   return { kind: note.access.mode };
 }
 
-export function isExpired(note: Note, now: number): boolean {
+export function isExpired(note: Pick<Note, 'expiresAt'>, now: number): boolean {
   return note.expiresAt !== null && note.expiresAt <= now;
 }

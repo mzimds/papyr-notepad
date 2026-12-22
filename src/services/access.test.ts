@@ -14,7 +14,6 @@ function makeNote(overrides: Partial<Note> = {}, access: Partial<Note['access']>
     version: 1,
     updatedBy: 'x',
     expiresAt: null,
-    revisions: [],
     ...overrides,
     access: { mode: 'edit', shareKey: 'key', revokedKeys: ['old'], password: null, ...access },
   };

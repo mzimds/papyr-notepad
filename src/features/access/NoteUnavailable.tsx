@@ -1,12 +1,13 @@
-import { Clock, FileQuestion, Link2Off, Lock, Trash2 } from 'lucide-react';
+import { Clock, CloudOff, FileQuestion, Link2Off, Lock, Trash2 } from 'lucide-react';
 import { useEffect } from 'react';
+import { useServices } from '../../app/context';
 import { Button } from '../../components/Button';
 import { StatusScreen } from '../../components/StatusScreen';
-import type { BlockReason } from '../../services/access';
+import type { BlockReason } from '../../types/note';
 import { formatDateTime, formatRelative } from '../../utils/time';
 import { NoteActions } from './NoteActions';
 
-type Reason = Exclude<BlockReason, 'password'> | 'not-found' | 'deleted';
+type Reason = Exclude<BlockReason, 'password'> | 'not-found' | 'deleted' | 'error';
 
 interface NoteUnavailableProps {
   reason: Reason;
@@ -14,9 +15,13 @@ interface NoteUnavailableProps {
   at?: number | null;
   /** Owner-only recovery actions (e.g. remove expiration). */
   ownerActions?: { onRemoveExpiration: () => void; onDelete: () => void } | null;
+  onRetry?: () => void;
 }
 
-export function NoteUnavailable({ reason, at = null, ownerActions = null }: NoteUnavailableProps) {
+export function NoteUnavailable({ reason, at = null, ownerActions = null, onRetry }: NoteUnavailableProps) {
+  const { repository } = useServices();
+  const cloud = repository.mode === 'cloud';
+
   useEffect(() => {
     document.title = 'Note unavailable · Papyr';
   }, []);
@@ -25,8 +30,9 @@ export function NoteUnavailable({ reason, at = null, ownerActions = null }: Note
     case 'not-found':
       return (
         <StatusScreen icon={FileQuestion} title="Note not found" actions={<NoteActions />}>
-          This link doesn’t match a note in this browser. In this prototype, notes live in the browser where they were
-          created, so links don’t open on other devices.
+          {cloud
+            ? 'Check that the link is complete, or ask the owner to share it again.'
+            : 'This link doesn’t match a note in this browser. In local mode, notes live in the browser where they were created, so links don’t open on other devices.'}
         </StatusScreen>
       );
     case 'deleted':
@@ -56,7 +62,7 @@ export function NoteUnavailable({ reason, at = null, ownerActions = null }: Note
           }
         >
           {at ? `It expired on ${formatDateTime(at)}. ` : ''}
-          {ownerActions ? 'Guests can no longer open it. You created it here, so you can still restore access.' : 'Ask the owner for a new link.'}
+          {ownerActions ? 'Guests can no longer open it. You created it, so you can still restore access.' : 'Ask the owner for a new link.'}
         </StatusScreen>
       );
     case 'revoked':
@@ -74,7 +80,24 @@ export function NoteUnavailable({ reason, at = null, ownerActions = null }: Note
     case 'invalid-link':
       return (
         <StatusScreen icon={Link2Off} title="This link isn’t valid" actions={<NoteActions />}>
-          The link may be incomplete. Ask the owner to copy it again from the Share menu.
+          The link may be incomplete, or the owner may have reset it. Ask them to copy it again from the Share menu.
+        </StatusScreen>
+      );
+    case 'error':
+      return (
+        <StatusScreen
+          icon={CloudOff}
+          title="Couldn’t load this note"
+          actions={
+            <>
+              <Button variant="primary" onClick={onRetry}>
+                Try again
+              </Button>
+              <NoteActions />
+            </>
+          }
+        >
+          Check your internet connection and try again.
         </StatusScreen>
       );
   }

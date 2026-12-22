@@ -6,7 +6,6 @@ import { Dialog } from '../../components/Dialog';
 import { Notice } from '../../components/Notice';
 import { Switch } from '../../components/Switch';
 import { useToast } from '../../components/toast/toastContext';
-import { createPasswordGate } from '../../services/password';
 import type { AccessMode, Note } from '../../types/note';
 import { copyText } from '../../utils/clipboard';
 import { guestPreviewUrl, shareUrl } from '../../utils/url';
@@ -28,12 +27,14 @@ type CopyState = 'idle' | 'copied' | 'failed';
 
 export function ShareDialog({ open, onClose, note, onNoteChange }: ShareDialogProps) {
   const { repository, participant } = useServices();
+  const cloud = repository.mode === 'cloud';
   const toast = useToast();
   const linkRef = useRef<HTMLInputElement>(null);
   const [copyState, setCopyState] = useState<CopyState>('idle');
   const [editingPassword, setEditingPassword] = useState(false);
   const [password, setPassword] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
+  const [busy, setBusy] = useState(false);
   const linkId = useId();
   const passwordId = useId();
   const url = shareUrl(note);
@@ -53,12 +54,18 @@ export function ShareDialog({ open, onClose, note, onNoteChange }: ShareDialogPr
     onClose();
   }
 
-  async function run(action: () => Promise<Note>, success: string) {
+  async function run(action: () => Promise<Note>, success: string): Promise<boolean> {
+    setBusy(true);
     try {
       onNoteChange(await action());
       toast.show(success, 'success');
-    } catch {
+      return true;
+    } catch (error) {
+      console.error('Papyr: share update failed', error);
       toast.show('Couldn’t update this note', 'error');
+      return false;
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -71,25 +78,29 @@ export function ShareDialog({ open, onClose, note, onNoteChange }: ShareDialogPr
   async function savePassword(event: FormEvent) {
     event.preventDefault();
     if (!password.trim()) return;
-    const gate = await createPasswordGate(password);
-    await run(() => repository.updatePermissions(note.id, { password: gate }, participant.id), 'Password set');
-    setPassword('');
-    setEditingPassword(false);
+    const ok = await run(() => repository.updatePermissions(note.id, { password }, participant.id), 'Password set');
+    if (ok) {
+      setPassword('');
+      setEditingPassword(false);
+    }
   }
 
   function togglePassword(enabled: boolean) {
     if (enabled) {
       setEditingPassword(true);
-    } else if (hasPassword) {
-      void run(() => repository.updatePermissions(note.id, { password: null }, participant.id), 'Password removed');
-      setEditingPassword(false);
-    } else {
-      setEditingPassword(false);
+      return;
     }
+    setEditingPassword(false);
+    if (hasPassword) void run(() => repository.updatePermissions(note.id, { password: null }, participant.id), 'Password removed');
   }
 
   return (
-    <Dialog open={open} onClose={close} title="Share" description="Anyone with this link can open the note in this browser.">
+    <Dialog
+      open={open}
+      onClose={close}
+      title="Share"
+      description={cloud ? 'Anyone with this link can open the note, on any device.' : 'Anyone with this link can open the note in this browser.'}
+    >
       <div className="space-y-6">
         <div>
           <label htmlFor={linkId} className="sr-only">
@@ -115,7 +126,7 @@ export function ShareDialog({ open, onClose, note, onNoteChange }: ShareDialogPr
           </p>
         </div>
 
-        <fieldset>
+        <fieldset disabled={busy}>
           <legend className="mb-2 text-sm font-medium">Link access</legend>
           <div className="grid grid-cols-3 gap-1 rounded-lg bg-raised p-1">
             {MODES.map((mode) => (
@@ -131,7 +142,10 @@ export function ShareDialog({ open, onClose, note, onNoteChange }: ShareDialogPr
                   value={mode.value}
                   checked={note.access.mode === mode.value}
                   onChange={() =>
-                    void run(() => repository.updatePermissions(note.id, { mode: mode.value }, participant.id), `Access: ${mode.hint.toLowerCase()}`)
+                    void run(
+                      () => repository.updatePermissions(note.id, { mode: mode.value }, participant.id),
+                      `Access: ${mode.hint.toLowerCase()}`,
+                    )
                   }
                   className="sr-only"
                 />
@@ -146,6 +160,7 @@ export function ShareDialog({ open, onClose, note, onNoteChange }: ShareDialogPr
           <Switch
             checked={hasPassword || editingPassword}
             onChange={togglePassword}
+            disabled={busy}
             label="Password"
             description={hasPassword ? 'Guests must enter a password to open the note.' : 'Ask guests for a password before opening.'}
           />
@@ -164,7 +179,7 @@ export function ShareDialog({ open, onClose, note, onNoteChange }: ShareDialogPr
                 placeholder={hasPassword ? 'New password' : 'Choose a password'}
                 className="h-9 min-w-0 flex-1 rounded-lg border border-line-strong bg-surface px-3 text-[15px] focus:border-accent"
               />
-              <Button type="submit" variant="secondary" disabled={!password.trim()}>
+              <Button type="submit" variant="secondary" disabled={!password.trim() || busy}>
                 Save
               </Button>
             </form>
@@ -175,7 +190,9 @@ export function ShareDialog({ open, onClose, note, onNoteChange }: ShareDialogPr
             </button>
           )}
           {(hasPassword || editingPassword) && (
-            <p className="text-[12px] text-muted">Simulated protection — don’t reuse a real password.</p>
+            <p className="text-[12px] text-muted">
+              {cloud ? 'Use a password you don’t use anywhere else.' : 'Simulated protection — don’t reuse a real password.'}
+            </p>
           )}
         </div>
 
@@ -190,6 +207,7 @@ export function ShareDialog({ open, onClose, note, onNoteChange }: ShareDialogPr
                 <Button
                   size="sm"
                   variant="danger"
+                  disabled={busy}
                   onClick={() => {
                     setConfirmReset(false);
                     void run(() => repository.rotateShareKey(note.id, participant.id), 'Link reset — the old link is revoked');
@@ -219,8 +237,9 @@ export function ShareDialog({ open, onClose, note, onNoteChange }: ShareDialogPr
         </div>
 
         <Notice>
-          Prototype: notes are saved only in this browser, so the link works here (in any tab) but not on other devices.
-          Access settings are simulated and don’t protect your content.
+          {cloud
+            ? 'Free beta: notes are stored online and protected by the link, plus a password if you set one. Avoid putting sensitive information in notes.'
+            : 'Prototype: notes are saved only in this browser, so the link works here (in any tab) but not on other devices. Access settings are simulated.'}
         </Notice>
       </div>
     </Dialog>

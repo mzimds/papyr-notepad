@@ -1,21 +1,31 @@
+import { resolveAccess } from '../services/access';
 import { NoteNotFoundError, type NoteRepository } from '../services/noteRepository';
+import { createPasswordGate, rememberUnlock, rememberedUnlock, verifyPassword } from '../services/password';
+import { PresenceChannel } from '../services/presence';
 import type {
   AccessPatch,
   Note,
   NoteChangeEvent,
   NoteContentPatch,
-  NoteLookup,
   NoteSummary,
+  OpenRequest,
+  OpenResult,
+  Participant,
+  PresenceHandle,
   Revision,
 } from '../types/note';
 import { randomId } from '../utils/id';
 import { previewOf } from '../utils/text';
+import { applyPatch } from './merge';
 
 const PREFIX = 'papyr:';
 const noteKey = (id: string) => `${PREFIX}note:${id}`;
+const revisionsKey = (id: string) => `${PREFIX}revisions:${id}`;
 const tombstoneKey = (id: string) => `${PREFIX}deleted:${id}`;
 const OWNED_KEY = `${PREFIX}owned`;
 const CHANNEL_NAME = 'papyr:notes';
+
+type LocalEvent = { id: string; event: NoteChangeEvent };
 
 export interface LocalRepositoryOptions {
   storage?: Storage;
@@ -26,11 +36,12 @@ export interface LocalRepositoryOptions {
 }
 
 /**
- * localStorage-backed repository. Writes are synchronous under the hood (wrapped in promises to
- * match the async interface), which lets the editor flush reliably on `pagehide`.
- * Cross-tab change notifications use BroadcastChannel, falling back to the `storage` event.
+ * localStorage-backed repository (single browser). Access rules are applied in the browser, so
+ * they are a simulation here. Writes are synchronous under the hood, which lets the editor
+ * flush reliably on `pagehide`. Other tabs are notified through BroadcastChannel.
  */
 export class LocalNoteRepository implements NoteRepository {
+  readonly mode = 'local' as const;
   private readonly storage: Storage;
   private readonly revisionWindowMs: number;
   private readonly maxRevisions: number;
@@ -45,9 +56,7 @@ export class LocalNoteRepository implements NoteRepository {
     this.now = options.now ?? Date.now;
     this.channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(CHANNEL_NAME) : null;
     if (this.channel) {
-      this.channel.onmessage = (message: MessageEvent<NoteChangeEvent>) => this.emit(message.data);
-    } else if (typeof window !== 'undefined') {
-      window.addEventListener('storage', this.handleStorageEvent);
+      this.channel.onmessage = (message: MessageEvent<LocalEvent>) => this.emit(message.data);
     }
   }
 
@@ -65,38 +74,58 @@ export class LocalNoteRepository implements NoteRepository {
       updatedBy: 'owner',
       access: { mode: 'edit', shareKey: randomId(12), revokedKeys: [], password: null },
       expiresAt: null,
-      revisions: [],
     };
     this.write(note);
     this.setOwned([id, ...this.getOwned()]);
     return note;
   }
 
-  async getNote(id: string): Promise<NoteLookup> {
+  async openNote(id: string, request: OpenRequest): Promise<OpenResult> {
     const note = this.read(id);
-    if (note) return { status: 'found', note };
-    const deletedAt = Number(this.storage.getItem(tombstoneKey(id)));
-    if (deletedAt) return { status: 'deleted', deletedAt };
-    return { status: 'not-found' };
+    if (!note) {
+      const deletedAt = Number(this.storage.getItem(tombstoneKey(id)));
+      return deletedAt ? { status: 'deleted', deletedAt } : { status: 'not-found' };
+    }
+    const owns = this.getOwned().includes(id);
+    const gate = note.access.password;
+    let passwordRejected = false;
+    if (gate && request.password !== undefined) {
+      if (await verifyPassword(gate, request.password)) rememberUnlock(id, gate.hash);
+      else passwordRejected = true;
+    }
+    const decision = resolveAccess(note, {
+      isOwner: owns && !request.asGuest,
+      key: request.key,
+      unlocked: gate !== null && rememberedUnlock(id) === gate.hash,
+      now: this.now(),
+    });
+    if (decision.kind === 'blocked') {
+      return { status: 'blocked', reason: decision.reason, expiresAt: note.expiresAt, isOwner: owns && !request.asGuest, passwordRejected };
+    }
+    return { status: 'open', note, role: decision.kind };
   }
 
-  async updateNote(id: string, patch: NoteContentPatch, clientId: string): Promise<Note> {
-    return this.mutate(id, clientId, (note) => {
-      const next = { ...note, ...definedOnly(patch) };
-      if (next.title === note.title && next.content === note.content) return note;
-      return { ...next, revisions: this.recordRevision(note.revisions, next) };
-    });
+  async updateNote(id: string, patch: NoteContentPatch, clientId: string, base?: NoteContentPatch): Promise<Note> {
+    const note = this.mutate(id, clientId, 'content', (current) => ({ ...current, ...applyPatch(current, patch, base) }));
+    this.recordRevision(note);
+    return note;
   }
 
   async updatePermissions(id: string, patch: AccessPatch, clientId: string): Promise<Note> {
-    return this.mutate(id, clientId, (note) => ({
+    const gate =
+      patch.password === undefined ? undefined : patch.password === null ? null : await createPasswordGate(patch.password);
+    return this.mutate(id, clientId, 'access', (note) => ({
       ...note,
-      access: { ...note.access, ...definedOnly(patch) },
+      access: {
+        ...note.access,
+        ...(patch.mode ? { mode: patch.mode } : {}),
+        ...(gate !== undefined ? { password: gate } : {}),
+      },
     }));
   }
 
   async rotateShareKey(id: string, clientId: string): Promise<Note> {
-    return this.mutate(id, clientId, (note) => ({
+    return this.mutate(id, clientId, 'access', (note) => ({
       ...note,
       access: {
         ...note.access,
@@ -107,25 +136,29 @@ export class LocalNoteRepository implements NoteRepository {
   }
 
   async setExpiration(id: string, expiresAt: number | null, clientId: string): Promise<Note> {
-    return this.mutate(id, clientId, (note) => ({ ...note, expiresAt }));
+    return this.mutate(id, clientId, 'access', (note) => ({ ...note, expiresAt }));
+  }
+
+  async listRevisions(id: string): Promise<Revision[]> {
+    return this.readRevisions(id);
   }
 
   async restoreRevision(id: string, revisionId: string, clientId: string): Promise<Note> {
-    return this.mutate(id, clientId, (note) => {
-      const revision = note.revisions.find((r) => r.id === revisionId);
-      if (!revision) return note;
-      const next = { ...note, title: revision.title, content: revision.content };
-      // Restoring always starts a fresh revision so the pre-restore state stays in history.
-      return { ...next, revisions: this.recordRevision(note.revisions, next, true) };
-    });
+    const revision = this.readRevisions(id).find((r) => r.id === revisionId);
+    if (!revision) throw new Error('Revision not found');
+    const note = this.mutate(id, clientId, 'content', (current) => ({ ...current, title: revision.title, content: revision.content }));
+    // Restoring always starts a fresh revision so the pre-restore state stays in history.
+    this.recordRevision(note, true);
+    return note;
   }
 
   async deleteNote(id: string): Promise<void> {
     const deletedAt = this.now();
     this.storage.removeItem(noteKey(id));
+    this.storage.removeItem(revisionsKey(id));
     this.storage.setItem(tombstoneKey(id), String(deletedAt));
     this.setOwned(this.getOwned().filter((owned) => owned !== id));
-    this.broadcast({ type: 'deleted', id, deletedAt });
+    this.broadcast({ id, event: { type: 'deleted', deletedAt } });
   }
 
   async listOwnedNotes(): Promise<NoteSummary[]> {
@@ -133,16 +166,7 @@ export class LocalNoteRepository implements NoteRepository {
       .map((id) => this.read(id))
       .filter((note): note is Note => note !== null)
       .sort((a, b) => b.updatedAt - a.updatedAt)
-      .map((note) => ({
-        id: note.id,
-        title: note.title,
-        updatedAt: note.updatedAt,
-        preview: previewOf(note.content),
-      }));
-  }
-
-  isOwner(id: string): boolean {
-    return this.getOwned().includes(id);
+      .map((note) => ({ id: note.id, title: note.title, updatedAt: note.updatedAt, preview: previewOf(note.content) }));
   }
 
   subscribeToNoteChanges(id: string, listener: (event: NoteChangeEvent) => void): () => void {
@@ -155,18 +179,23 @@ export class LocalNoteRepository implements NoteRepository {
     };
   }
 
+  joinPresence(id: string, self: Participant, onPeers: (peers: Participant[]) => void): PresenceHandle {
+    const channel = new PresenceChannel(id, self, onPeers);
+    channel.start();
+    return { update: (next) => channel.update(next), leave: () => channel.stop() };
+  }
+
   /** Releases the BroadcastChannel. Mainly useful in tests. */
   dispose(): void {
     this.channel?.close();
-    if (typeof window !== 'undefined') window.removeEventListener('storage', this.handleStorageEvent);
     this.listeners.clear();
   }
 
-  private mutate(id: string, clientId: string, change: (note: Note) => Note): Note {
+  private mutate(id: string, clientId: string, kind: 'content' | 'access', change: (note: Note) => Note): Note {
     const current = this.read(id);
     if (!current) throw new NoteNotFoundError(id);
     const changed = change(current);
-    if (changed === current) return current;
+    if (JSON.stringify(changed) === JSON.stringify(current)) return current;
     const next: Note = {
       ...changed,
       version: current.version + 1,
@@ -174,18 +203,30 @@ export class LocalNoteRepository implements NoteRepository {
       updatedBy: clientId,
     };
     this.write(next);
-    this.broadcast({ type: 'updated', note: next });
+    this.broadcast({ id, event: kind === 'content' ? { type: 'content', note: next } : { type: 'access' } });
     return next;
   }
 
-  private recordRevision(revisions: Revision[], note: Note, forceNew = false): Revision[] {
+  private recordRevision(note: Note, forceNew = false): void {
+    const revisions = this.readRevisions(note.id);
     const time = this.now();
-    const snapshot: Revision = { id: randomId(8), title: note.title, content: note.content, savedAt: time };
     const [latest, ...rest] = revisions;
-    if (!forceNew && latest && time - latest.savedAt < this.revisionWindowMs) {
-      return [{ ...snapshot, id: latest.id, savedAt: latest.savedAt }, ...rest];
+    if (latest && latest.title === note.title && latest.content === note.content) return;
+    const snapshot: Revision = { id: randomId(8), title: note.title, content: note.content, savedAt: time };
+    const next =
+      !forceNew && latest && time - latest.savedAt < this.revisionWindowMs
+        ? [{ ...snapshot, id: latest.id, savedAt: latest.savedAt }, ...rest]
+        : [snapshot, ...revisions].slice(0, this.maxRevisions);
+    this.storage.setItem(revisionsKey(note.id), JSON.stringify(next));
+  }
+
+  private readRevisions(id: string): Revision[] {
+    try {
+      const parsed: unknown = JSON.parse(this.storage.getItem(revisionsKey(id)) ?? '[]');
+      return Array.isArray(parsed) ? (parsed as Revision[]) : [];
+    } catch {
+      return [];
     }
-    return [snapshot, ...revisions].slice(0, this.maxRevisions);
   }
 
   private read(id: string): Note | null {
@@ -217,25 +258,11 @@ export class LocalNoteRepository implements NoteRepository {
     this.storage.setItem(OWNED_KEY, JSON.stringify([...new Set(ids)]));
   }
 
-  private broadcast(event: NoteChangeEvent): void {
-    this.channel?.postMessage(event);
+  private broadcast(message: LocalEvent): void {
+    this.channel?.postMessage(message);
   }
 
-  private emit(event: NoteChangeEvent): void {
-    const id = event.type === 'updated' ? event.note.id : event.id;
+  private emit({ id, event }: LocalEvent): void {
     this.listeners.get(id)?.forEach((listener) => listener(event));
   }
-
-  private readonly handleStorageEvent = (event: StorageEvent) => {
-    if (!event.key?.startsWith(PREFIX)) return;
-    if (event.key.startsWith(`${PREFIX}note:`)) {
-      const id = event.key.slice(`${PREFIX}note:`.length);
-      if (event.newValue) this.emit({ type: 'updated', note: JSON.parse(event.newValue) as Note });
-      else this.emit({ type: 'deleted', id, deletedAt: this.now() });
-    }
-  };
-}
-
-function definedOnly<T extends object>(patch: T): Partial<T> {
-  return Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)) as Partial<T>;
 }

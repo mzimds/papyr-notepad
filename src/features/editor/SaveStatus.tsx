@@ -9,13 +9,21 @@ const LABELS: Record<SaveState, string> = {
   error: 'Not saved',
 };
 
-export function SaveStatus({ state }: { state: SaveState }) {
+export function SaveStatus({ state, cloud }: { state: SaveState; cloud: boolean }) {
   return (
     <div
       className={`inline-flex items-center gap-1.5 px-1 text-[13px] tabular-nums transition-colors ${
         state === 'error' ? 'text-danger' : 'text-muted'
       }`}
-      title={state === 'error' ? 'Browser storage refused the change. Keep this tab open and try again.' : 'Saved in this browser'}
+      title={
+        state === 'error'
+          ? cloud
+            ? 'Couldn’t reach the server. Keep this tab open; your text is retried on the next change.'
+            : 'Browser storage refused the change. Keep this tab open and try again.'
+          : cloud
+            ? 'Saved to the cloud'
+            : 'Saved in this browser'
+      }
       data-testid="save-status"
       data-state={state}
     >

@@ -6,8 +6,7 @@ import { Button, IconButton } from '../../components/Button';
 import { Logo } from '../../components/Logo';
 import { useToast } from '../../components/toast/toastContext';
 import { usePresence } from '../../hooks/usePresence';
-import type { AccessDecision } from '../../services/access';
-import type { Note } from '../../types/note';
+import type { Note, Role } from '../../types/note';
 import { copyText } from '../../utils/clipboard';
 import { displayTitle } from '../../utils/text';
 import { notePath } from '../../utils/url';
@@ -21,7 +20,7 @@ import { useNoteEditor } from './useNoteEditor';
 
 interface EditorProps {
   note: Note;
-  decision: AccessDecision;
+  role: Role;
   guestPreview: boolean;
   onNoteChange: (note: Note) => void;
   onDeleted: () => void;
@@ -29,15 +28,16 @@ interface EditorProps {
 
 type OpenDialog = 'share' | 'settings' | 'delete' | null;
 
-export function Editor({ note, decision, guestPreview, onNoteChange, onDeleted }: EditorProps) {
-  const { participant } = useServices();
+export function Editor({ note, role, guestPreview, onNoteChange, onDeleted }: EditorProps) {
+  const { participant, repository } = useServices();
   const toast = useToast();
-  const isOwner = decision.kind === 'owner';
-  const readOnly = decision.kind === 'view';
+  const cloud = repository.mode === 'cloud';
+  const isOwner = role === 'owner';
+  const readOnly = role === 'view';
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const [demoEnabled, setDemoEnabled] = useState(false);
   const [scrolled, setScrolled] = useState(false);
-  const { peers, notifyTyping, supported } = usePresence(note.id, participant);
+  const { peers, notifyTyping } = usePresence(note.id, participant);
 
   const editor = useNoteEditor({ note, onSaved: onNoteChange, onActivity: notifyTyping });
   const { contentRef, titleRef, flush } = editor;
@@ -102,7 +102,7 @@ export function Editor({ note, decision, guestPreview, onNoteChange, onDeleted }
       {guestPreview && (
         <div className="flex items-center justify-center gap-2 bg-ink px-4 py-1.5 text-center text-[12px] text-canvas">
           <Eye className="size-3.5 shrink-0" aria-hidden="true" />
-          <span>Previewing as a guest (simulated)</span>
+          <span>Previewing as a guest</span>
           <Link to={notePath(note.id)} className="font-medium underline underline-offset-2">
             Exit preview
           </Link>
@@ -119,12 +119,12 @@ export function Editor({ note, decision, guestPreview, onNoteChange, onDeleted }
           {readOnly ? (
             <span className="rounded-full border border-line px-2.5 py-1 text-[12px] font-medium text-muted">View only</span>
           ) : (
-            <SaveStatus state={editor.saveState} />
+            <SaveStatus state={editor.saveState} cloud={cloud} />
           )}
           <Participants
             self={participant}
             peers={participants}
-            supported={supported}
+            cloud={cloud}
             demoEnabled={demoEnabled}
             onDemoChange={readOnly ? null : setDemoEnabled}
           />
@@ -186,6 +186,7 @@ export function Editor({ note, decision, guestPreview, onNoteChange, onDeleted }
           placeholder={readOnly ? 'This note is empty.' : 'Start writing…'}
           spellCheck
           rows={8}
+          maxLength={200_000}
           onChange={(e) => editor.onContentInput(e.target.value)}
           onBlur={flush}
           className="writing-surface mt-5 block min-h-[50dvh] w-full resize-none overflow-hidden bg-transparent text-[17px] leading-[1.75] text-ink placeholder:text-faint focus:outline-none sm:mt-6"

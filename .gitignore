@@ -9,6 +9,8 @@ blob-report
 .env
 .env.*
 !.env.example
+.firebase
+*-debug.log
 .DS_Store
 *.log
 .vscode/*

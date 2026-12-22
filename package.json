@@ -1,7 +1,12 @@
 {
   "name": "papyr",
-  "version": "0.1.0",
-  "description": "Papyr — a radically simple collaborative notepad (frontend-only prototype).",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Papyr \u2014 a radically simple collaborative notepad.",
+  "engines": {
+    "node": ">=20.19"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
@@ -10,10 +15,11 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:rules": "npx -y firebase-tools@latest emulators:exec --only database --project demo-papyr \"vitest run --config vitest.rules.config.ts\""
   },
-  "type": "module",
   "dependencies": {
+    "firebase": "^13.5.1",
     "lucide-react": "^1.92.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -21,6 +27,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@firebase/rules-unit-testing": "^6.0.0",
     "@playwright/test": "^1.61.0",
     "@tailwindcss/vite": "^4.3.5",
     "@testing-library/jest-dom": "^8.0.0",
@@ -37,12 +44,8 @@
     "jsdom": "^31.3.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.76.1-alpha.3",
+    "typescript-eslint": "^8.76.1-alpha.6",
     "vite": "^8.4.4",
     "vitest": "^5.1.2"
-  },
-  "private": true,
-  "engines": {
-    "node": ">=20.19"
   }
 }

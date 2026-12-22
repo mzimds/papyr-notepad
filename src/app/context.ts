@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react';
 import type { NoteRepository } from '../services/noteRepository';
-import type { Participant } from '../services/presence';
+import type { Participant } from '../types/note';
 
 export interface AppServices {
   repository: NoteRepository;

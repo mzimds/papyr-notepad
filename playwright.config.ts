@@ -17,7 +17,9 @@ export default defineConfig({
     { name: 'mobile', use: { ...devices['Pixel 7'] } },
   ],
   webServer: {
+    // E2E runs in local mode: Firebase variables are blanked so no network is needed.
     command: `npm run build && npm run preview -- --port ${PORT} --strictPort`,
+    env: { VITE_FIREBASE_DATABASE_URL: '' },
     url: `http://localhost:${PORT}`,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,

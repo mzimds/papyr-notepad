@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useServices } from '../../app/context';
-import type { Participant } from '../../services/presence';
-import type { Note } from '../../types/note';
+import type { Note, Participant } from '../../types/note';
 
 const DEMO_LINES = [
   'Hi! I’m a simulated collaborator, typing from inside this tab.',
@@ -27,8 +26,8 @@ interface Options {
 }
 
 /**
- * Clearly-labelled demonstration of remote editing. It appends text through the same repository
- * and "incoming change" path that real collaborators would use. It never runs automatically.
+ * Clearly labelled demonstration of remote editing. It appends text through the same
+ * repository and "incoming change" path that real collaborators use. It never starts on its own.
  */
 export function useDemoCollaborator({ enabled, noteId, getContent, hasPendingChanges, onRemoteChange, onDone }: Options) {
   const { repository } = useServices();
@@ -42,13 +41,11 @@ export function useDemoCollaborator({ enabled, noteId, getContent, hasPendingCha
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
+    let busy = false;
     let timer: ReturnType<typeof setTimeout>;
     let line = 0;
     let char = 0;
     const participant = createDemoParticipant();
-    const readContent = () => callbacksRef.current.getContent();
-    const isBusy = () => callbacksRef.current.hasPendingChanges();
-    const apply = (note: Note) => callbacksRef.current.onRemoteChange(note);
     const finish = () => callbacksRef.current.onDone();
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the demo participant appears when the demo starts
     setDemo(participant);
@@ -60,19 +57,27 @@ export function useDemoCollaborator({ enabled, noteId, getContent, hasPendingCha
         finish();
         return;
       }
-      // Never fight the local user: wait while they have unsaved edits.
-      if (isBusy()) {
-        timer = setTimeout(step, 400);
+      // Never fight the local user: wait while they have unsaved edits or a write is in flight.
+      if (busy || callbacksRef.current.hasPendingChanges()) {
+        timer = setTimeout(step, 150);
         return;
       }
-      const current = readContent();
+      const current = callbacksRef.current.getContent();
       const piece = char === 0 ? `${current.length > 0 && !current.endsWith('\n') ? '\n' : ''}${text[0]}` : text[char];
       char += 1;
-      repository.updateNote(noteId, { content: current + piece }, DEMO_ID).then((note) => {
-        if (cancelled) return;
-        apply(note);
-        setDemo({ ...participant, typingAt: Date.now() });
-      }, finish);
+      busy = true;
+      repository.updateNote(noteId, { content: current + piece }, DEMO_ID, { content: current }).then(
+        (note) => {
+          busy = false;
+          if (cancelled) return;
+          callbacksRef.current.onRemoteChange(note);
+          setDemo({ ...participant, typingAt: Date.now() });
+        },
+        () => {
+          busy = false;
+          finish();
+        },
+      );
       if (char >= text.length) {
         line += 1;
         char = 0;

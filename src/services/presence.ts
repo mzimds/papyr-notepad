@@ -1,14 +1,5 @@
+import type { Participant } from '../types/note';
 import { randomId } from '../utils/id';
-
-export interface Participant {
-  id: string;
-  name: string;
-  color: string;
-  /** Epoch ms of the last keystroke, used for the "editing" indicator. */
-  typingAt: number;
-  lastSeen: number;
-  isDemo?: boolean;
-}
 
 type PresenceMessage =
   | { type: 'heartbeat'; noteId: string; participant: Participant }
@@ -39,8 +30,8 @@ export function createLocalParticipant(): Participant {
 }
 
 /**
- * Same-browser presence via BroadcastChannel. Each tab announces itself with heartbeats;
- * peers that stop sending heartbeats are dropped. This does not work across devices.
+ * Same-browser presence via BroadcastChannel (local mode). Each tab announces itself with
+ * heartbeats; peers that stop sending heartbeats are dropped.
  */
 export class PresenceChannel {
   private readonly channel: BroadcastChannel | null;
@@ -53,10 +44,6 @@ export class PresenceChannel {
     private readonly onChange: (peers: Participant[]) => void,
   ) {
     this.channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(CHANNEL_NAME) : null;
-  }
-
-  get supported(): boolean {
-    return this.channel !== null;
   }
 
   start(): void {

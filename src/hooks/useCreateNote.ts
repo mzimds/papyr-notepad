@@ -15,8 +15,12 @@ export function useCreateNote() {
     try {
       const note = await repository.createNote();
       navigate(notePath(note.id));
-    } catch {
-      toast.show('Couldn’t create a note — browser storage may be full or disabled', 'error');
+    } catch (error) {
+      console.error('Papyr: failed to create note', error);
+      toast.show(
+        repository.mode === 'cloud' ? 'Couldn’t create a note — check your connection' : 'Couldn’t create a note — browser storage may be full',
+        'error',
+      );
       setCreating(false);
     }
   }, [navigate, repository, toast]);

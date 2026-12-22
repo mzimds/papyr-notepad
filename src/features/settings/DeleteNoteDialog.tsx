@@ -39,7 +39,7 @@ export function DeleteNoteDialog({ open, onClose, noteId, noteTitle, beforeDelet
       role="alertdialog"
       size="sm"
       title={`Delete “${displayTitle(noteTitle)}”?`}
-      description="The note will be removed from this browser and its link will stop working. This can’t be undone."
+      description="The note will be removed for everyone and its link will stop working. This can’t be undone."
     >
       <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
         <Button onClick={onClose} data-autofocus>

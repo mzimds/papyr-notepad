@@ -60,7 +60,7 @@ export function LandingPage() {
         {recent.length > 0 && (
           <section aria-labelledby="recent-heading" className="animate-fade mt-16 w-full max-w-md sm:mt-20">
             <h2 id="recent-heading" className="mb-2 px-3 text-[13px] font-medium text-muted">
-              Recent in this browser
+              Your recent notes
             </h2>
             <ul>
               {recent.map((note) => (
@@ -83,7 +83,9 @@ export function LandingPage() {
       </main>
 
       <footer className="px-6 py-5 text-center text-[12px] leading-relaxed text-muted">
-        Prototype · Notes are stored only in this browser. Sharing, presence and access controls are simulated.
+        {repository.mode === 'cloud'
+          ? 'Free beta · Anyone with a note’s link can open it. Please don’t store sensitive information.'
+          : 'Local mode · Notes are stored only in this browser. Sharing, presence and access controls are simulated.'}
       </footer>
     </div>
   );

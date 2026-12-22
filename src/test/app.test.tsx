@@ -1,9 +1,10 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { createPasswordGate } from '../services/password';
 import type { Note } from '../types/note';
 import { createTestRepository, renderApp } from './renderApp';
+
+type Repo = ReturnType<typeof createTestRepository>;
 
 async function seed(patch: { title?: string; content?: string } = {}) {
   const repository = createTestRepository();
@@ -12,25 +13,27 @@ async function seed(patch: { title?: string; content?: string } = {}) {
   return { repository, note: updated };
 }
 
-async function stored(repository: ReturnType<typeof createTestRepository>, id: string): Promise<Note> {
-  const lookup = await repository.getNote(id);
-  if (lookup.status !== 'found') throw new Error(`note ${id} is ${lookup.status}`);
-  return lookup.note;
+async function stored(repository: Repo, id: string): Promise<Note> {
+  const result = await repository.openNote(id, { key: null });
+  if (result.status === 'open') return result.note;
+  throw new Error(`note ${id} is ${result.status}`);
 }
+
+const asGuest = (note: Note, key = note.access.shareKey) => `/n/${note.id}?k=${key}&as=guest`;
 
 describe('landing page', () => {
   it('creates a note and opens the editor ready for typing', async () => {
     const user = userEvent.setup();
     const { repository } = renderApp('/');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Open. Write. Share.');
+    expect(screen.getByText(/local mode/i)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /create a note/i }));
     const content = await screen.findByRole('textbox', { name: 'Note' });
     expect(content).toHaveFocus();
-    const [summary] = await repository.listOwnedNotes();
-    expect(summary).toBeDefined();
+    expect(await repository.listOwnedNotes()).toHaveLength(1);
   });
 
-  it('lists recent notes from this browser', async () => {
+  it('lists recent notes', async () => {
     const { repository, note } = await seed({ title: 'Trip ideas', content: 'Lisbon' });
     renderApp('/', repository);
     const link = await screen.findByRole('link', { name: /trip ideas/i });
@@ -63,7 +66,7 @@ describe('editor', () => {
     const view = renderApp(`/n/${note.id}`, repository);
     await user.type(await screen.findByRole('textbox', { name: 'Note' }), 'quick');
     view.unmount();
-    expect((await stored(repository, note.id)).content).toBe('quick');
+    await waitFor(async () => expect((await stored(repository, note.id)).content).toBe('quick'));
   });
 
   it('handles pasted multi-line content', async () => {
@@ -75,17 +78,32 @@ describe('editor', () => {
     await waitFor(async () => expect((await stored(repository, note.id)).content).toBe('a\n\nb\tc'));
   });
 
-  it('applies changes from another tab without losing the caret', async () => {
+  it('applies changes from someone else without losing the caret', async () => {
     const { repository, note } = await seed({ content: 'hello world' });
     renderApp(`/n/${note.id}`, repository);
     const content = (await screen.findByRole('textbox', { name: 'Note' })) as HTMLTextAreaElement;
     content.focus();
     content.setSelectionRange(5, 5);
-    const otherTab = createTestRepository();
-    await otherTab.updateNote(note.id, { content: '>> hello world' }, 'other-tab');
+    await createTestRepository().updateNote(note.id, { content: '>> hello world' }, 'other-tab');
     await waitFor(() => expect(content.value).toBe('>> hello world'));
     expect(content.selectionStart).toBe(8);
     expect(screen.getByTestId('save-status')).toHaveAttribute('data-state', 'synced');
+  });
+
+  it('keeps both people’s text when they edit at the same time', async () => {
+    const user = userEvent.setup();
+    const { repository, note } = await seed({ content: 'line one\nline two' });
+    renderApp(`/n/${note.id}`, repository);
+    const content = (await screen.findByRole('textbox', { name: 'Note' })) as HTMLTextAreaElement;
+    // We start typing at the start; before our save, someone else appends a line.
+    await user.click(content);
+    content.setSelectionRange(0, 0);
+    await user.keyboard('>> ');
+    await createTestRepository().updateNote(note.id, { content: 'line one\nline two\nline three' }, 'other', {
+      content: 'line one\nline two',
+    });
+    await waitFor(() => expect(content.value).toBe('>> line one\nline two\nline three'));
+    await waitFor(async () => expect((await stored(repository, note.id)).content).toBe('>> line one\nline two\nline three'));
   });
 });
 
@@ -96,12 +114,12 @@ describe('sharing', () => {
     renderApp(`/n/${note.id}`, repository);
     await user.click(await screen.findByRole('button', { name: 'Share' }));
     const dialog = screen.getByRole('dialog', { name: 'Share' });
-    const link = within(dialog).getByRole('textbox', { name: 'Share link' });
-    expect(link).toHaveValue(`http://localhost:3000/n/${note.id}?k=${note.access.shareKey}`);
+    const url = `http://localhost:3000/n/${note.id}?k=${note.access.shareKey}`;
+    expect(within(dialog).getByRole('textbox', { name: 'Share link' })).toHaveValue(url);
 
     const writeText = vi.spyOn(navigator.clipboard, 'writeText');
     await user.click(within(dialog).getByRole('button', { name: /copy link/i }));
-    expect(writeText).toHaveBeenCalledWith(`http://localhost:3000/n/${note.id}?k=${note.access.shareKey}`);
+    expect(writeText).toHaveBeenCalledWith(url);
     expect(within(dialog).getByText('Link copied to clipboard.')).toBeInTheDocument();
 
     writeText.mockRejectedValueOnce(new Error('denied'));
@@ -129,16 +147,14 @@ describe('sharing', () => {
 
     await user.click(within(dialog).getByRole('button', { name: 'Reset link' }));
     await user.click(within(dialog).getByRole('button', { name: 'Reset link' }));
-    await waitFor(async () => expect((await stored(repository, note.id)).access.revokedKeys).toContain(note.access.shareKey));
+    await waitFor(async () => expect((await stored(repository, note.id)).access.shareKey).not.toBe(note.access.shareKey));
 
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
 
-describe('shared note access (simulated)', () => {
-  const asGuest = (note: Note, key = note.access.shareKey) => `/n/${note.id}?k=${key}&as=guest`;
-
+describe('shared note access', () => {
   it('opens an editable note for guests with the link', async () => {
     const { repository, note } = await seed({ content: 'shared text' });
     renderApp(asGuest(note), repository);
@@ -172,20 +188,20 @@ describe('shared note access (simulated)', () => {
     expect(await screen.findByRole('heading', { name: /this link isn’t valid/i })).toBeInTheDocument();
   });
 
-  it('requires the simulated password', async () => {
+  it('requires the password', async () => {
     const user = userEvent.setup();
     const { repository, note } = await seed({ content: 'secret-ish' });
-    await repository.updatePermissions(note.id, { password: await createPasswordGate('opensesame') }, 'owner');
+    await repository.updatePermissions(note.id, { password: 'opensesame' }, 'owner');
     renderApp(asGuest(note), repository);
     const input = await screen.findByLabelText('Password');
     await user.type(input, 'wrong{Enter}');
     expect(await screen.findByRole('alert')).toHaveTextContent('isn’t right');
-    await user.clear(input);
-    await user.type(input, 'opensesame{Enter}');
+    await user.clear(screen.getByLabelText('Password'));
+    await user.type(screen.getByLabelText('Password'), 'opensesame{Enter}');
     expect(await screen.findByRole('textbox', { name: 'Note' })).toHaveValue('secret-ish');
   });
 
-  it('reacts when the owner revokes access in another tab', async () => {
+  it('reacts when the owner turns off access elsewhere', async () => {
     const { repository, note } = await seed();
     renderApp(asGuest(note), repository);
     await screen.findByRole('textbox', { name: 'Note' });
@@ -215,7 +231,7 @@ describe('note lifecycle', () => {
     const user = userEvent.setup();
     const { repository, note } = await seed({ content: 'temporary' });
     await repository.setExpiration(note.id, Date.now() - 1, 'owner');
-    const view = renderApp(asGuestPath(note), repository);
+    const view = renderApp(asGuest(note), repository);
     expect(await screen.findByRole('heading', { name: 'This note has expired' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Remove expiration' })).not.toBeInTheDocument();
     view.unmount();
@@ -244,7 +260,7 @@ describe('note lifecycle', () => {
     await repository.updateNote(note.id, { content: 'draft two' }, 'seed');
     renderApp(`/n/${note.id}`, repository);
     await user.click(await screen.findByRole('button', { name: 'Note settings' }));
-    await user.click(screen.getByRole('button', { name: /restore version/i }));
+    await user.click(await screen.findByRole('button', { name: /restore version/i }));
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Note' })).toHaveValue('draft one'));
   });
 
@@ -256,14 +272,14 @@ describe('note lifecycle', () => {
     await user.click(screen.getByRole('button', { name: 'Delete note' }));
     const confirm = screen.getByRole('alertdialog', { name: /delete “old”/i });
     await user.click(within(confirm).getByRole('button', { name: 'Cancel' }));
-    expect(await repository.getNote(note.id)).toMatchObject({ status: 'found' });
+    expect(await repository.openNote(note.id, { key: null })).toMatchObject({ status: 'open' });
 
     await user.click(screen.getByRole('button', { name: 'Note settings' }));
     await user.click(screen.getByRole('button', { name: 'Delete note' }));
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete note' }));
     expect(await screen.findByRole('heading', { level: 1, name: /open\. write\. share\./i })).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('Note deleted');
-    expect(await repository.getNote(note.id)).toMatchObject({ status: 'deleted' });
+    expect(await repository.openNote(note.id, { key: null })).toMatchObject({ status: 'deleted' });
   });
 });
 
@@ -284,7 +300,3 @@ describe('collaboration demo', () => {
     expect(content.value).toHaveLength(length);
   });
 });
-
-function asGuestPath(note: Note) {
-  return `/n/${note.id}?k=${note.access.shareKey}&as=guest`;
-}

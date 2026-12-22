@@ -1,10 +1,15 @@
+import { FirebaseNoteRepository } from '../storage/firebaseNoteRepository';
 import { LocalNoteRepository } from '../storage/localNoteRepository';
+import { readFirebaseConfig } from './firebaseConfig';
 import type { NoteRepository } from './noteRepository';
 
 let instance: NoteRepository | null = null;
 
-/** The app-wide repository. Swap this factory to plug in a backend adapter. */
+/** Cloud mode when Firebase is configured (see `.env.example`), otherwise local-only mode. */
 export function getRepository(): NoteRepository {
-  instance ??= new LocalNoteRepository();
+  if (!instance) {
+    const config = readFirebaseConfig();
+    instance = config ? new FirebaseNoteRepository(config) : new LocalNoteRepository();
+  }
   return instance;
 }

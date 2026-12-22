@@ -1,0 +1,145 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "public": {
+      "$id": {
+        ".read": true,
+        ".write": "auth != null && (data.exists() ? data.child('owner').val() === auth.uid : (newData.child('owner').val() === auth.uid && !root.child('tombstones/' + $id).exists()))",
+        ".validate": "newData.hasChildren(['owner', 'mode', 'createdAt'])",
+        "owner": {
+          ".validate": "newData.isString() && (!data.exists() || newData.val() === data.val())"
+        },
+        "mode": {
+          ".validate": "newData.val() === 'edit' || newData.val() === 'view' || newData.val() === 'disabled'"
+        },
+        "createdAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "expiresAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "passwordSalt": {
+          ".validate": "newData.isString() && newData.val().length <= 64"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "secrets": {
+      "$id": {
+        ".read": "(auth != null && root.child('public/' + $id + '/owner').val() === auth.uid)",
+        ".write": "(auth != null && root.child('public/' + $id + '/owner').val() === auth.uid) || (auth != null && !data.exists() && !root.child('public/' + $id).exists() && newData.parent().parent().child('public/' + $id + '/owner').val() === auth.uid)",
+        ".validate": "newData.hasChildren(['shareKey'])",
+        "shareKey": {
+          ".validate": "newData.isString() && newData.val().length >= 8 && newData.val().length <= 64"
+        },
+        "passwordHash": {
+          ".validate": "newData.isString() && newData.val().length === 64"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "docs": {
+      "$id": {
+        ".read": "(auth != null && root.child('public/' + $id + '/owner').val() === auth.uid) || ((auth != null && root.child('secrets/' + $id + '/shareKey').exists() && root.child('members/' + $id + '/' + auth.uid + '/key').val() === root.child('secrets/' + $id + '/shareKey').val() && (!root.child('secrets/' + $id + '/passwordHash').exists() || root.child('members/' + $id + '/' + auth.uid + '/pw').val() === root.child('secrets/' + $id + '/passwordHash').val())) && (root.child('public/' + $id + '/mode').val() !== 'disabled' && (!root.child('public/' + $id + '/expiresAt').exists() || root.child('public/' + $id + '/expiresAt').val() > now)))",
+        ".write": "(auth != null && root.child('public/' + $id + '/owner').val() === auth.uid) || (auth != null && !data.exists() && !root.child('public/' + $id).exists() && newData.parent().parent().child('public/' + $id + '/owner').val() === auth.uid) || (data.exists() && newData.exists() && (auth != null && root.child('secrets/' + $id + '/shareKey').exists() && root.child('members/' + $id + '/' + auth.uid + '/key').val() === root.child('secrets/' + $id + '/shareKey').val() && (!root.child('secrets/' + $id + '/passwordHash').exists() || root.child('members/' + $id + '/' + auth.uid + '/pw').val() === root.child('secrets/' + $id + '/passwordHash').val())) && ((root.child('public/' + $id + '/mode').val() !== 'disabled' && (!root.child('public/' + $id + '/expiresAt').exists() || root.child('public/' + $id + '/expiresAt').val() > now)) && root.child('public/' + $id + '/mode').val() === 'edit'))",
+        ".validate": "newData.hasChildren(['title', 'content', 'updatedAt', 'updatedBy', 'version'])",
+        "title": {
+          ".validate": "newData.isString() && newData.val().length <= 200"
+        },
+        "content": {
+          ".validate": "newData.isString() && newData.val().length <= 200000"
+        },
+        "updatedAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "updatedBy": {
+          ".validate": "newData.isString() && newData.val().length <= 64"
+        },
+        "version": {
+          ".validate": "newData.isNumber()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "members": {
+      "$id": {
+        ".write": "(auth != null && root.child('public/' + $id + '/owner').val() === auth.uid)",
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "auth != null && auth.uid === $uid && newData.exists() && root.child('secrets/' + $id + '/shareKey').exists() && newData.child('key').val() === root.child('secrets/' + $id + '/shareKey').val()",
+          ".validate": "newData.hasChildren(['key'])",
+          "key": {
+            ".validate": "newData.isString() && newData.val().length <= 64"
+          },
+          "pw": {
+            ".validate": "newData.isString() && newData.val().length === 64"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "presence": {
+      "$id": {
+        ".read": "(auth != null && root.child('public/' + $id + '/owner').val() === auth.uid) || ((auth != null && root.child('secrets/' + $id + '/shareKey').exists() && root.child('members/' + $id + '/' + auth.uid + '/key').val() === root.child('secrets/' + $id + '/shareKey').val() && (!root.child('secrets/' + $id + '/passwordHash').exists() || root.child('members/' + $id + '/' + auth.uid + '/pw').val() === root.child('secrets/' + $id + '/passwordHash').val())) && (root.child('public/' + $id + '/mode').val() !== 'disabled' && (!root.child('public/' + $id + '/expiresAt').exists() || root.child('public/' + $id + '/expiresAt').val() > now)))",
+        ".write": "(auth != null && root.child('public/' + $id + '/owner').val() === auth.uid)",
+        "$pid": {
+          ".write": "auth != null && $pid.beginsWith(auth.uid + '_') && (!newData.exists() || (auth != null && root.child('public/' + $id + '/owner').val() === auth.uid) || ((auth != null && root.child('secrets/' + $id + '/shareKey').exists() && root.child('members/' + $id + '/' + auth.uid + '/key').val() === root.child('secrets/' + $id + '/shareKey').val() && (!root.child('secrets/' + $id + '/passwordHash').exists() || root.child('members/' + $id + '/' + auth.uid + '/pw').val() === root.child('secrets/' + $id + '/passwordHash').val())) && (root.child('public/' + $id + '/mode').val() !== 'disabled' && (!root.child('public/' + $id + '/expiresAt').exists() || root.child('public/' + $id + '/expiresAt').val() > now))))",
+          ".validate": "newData.hasChildren(['name', 'color', 'typingAt', 'lastSeen'])",
+          "name": {
+            ".validate": "newData.isString() && newData.val().length <= 40"
+          },
+          "color": {
+            ".validate": "newData.isString() && newData.val().length <= 16"
+          },
+          "typingAt": {
+            ".validate": "newData.isNumber()"
+          },
+          "lastSeen": {
+            ".validate": "newData.isNumber()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "revisions": {
+      "$id": {
+        ".read": "(auth != null && root.child('public/' + $id + '/owner').val() === auth.uid)",
+        ".write": "(auth != null && root.child('public/' + $id + '/owner').val() === auth.uid)",
+        "$rev": {
+          ".write": "auth != null && !data.exists() && newData.exists() && ((auth != null && root.child('public/' + $id + '/owner').val() === auth.uid) || ((auth != null && root.child('secrets/' + $id + '/shareKey').exists() && root.child('members/' + $id + '/' + auth.uid + '/key').val() === root.child('secrets/' + $id + '/shareKey').val() && (!root.child('secrets/' + $id + '/passwordHash').exists() || root.child('members/' + $id + '/' + auth.uid + '/pw').val() === root.child('secrets/' + $id + '/passwordHash').val())) && ((root.child('public/' + $id + '/mode').val() !== 'disabled' && (!root.child('public/' + $id + '/expiresAt').exists() || root.child('public/' + $id + '/expiresAt').val() > now)) && root.child('public/' + $id + '/mode').val() === 'edit')))",
+          ".validate": "newData.hasChildren(['title', 'content', 'savedAt'])",
+          "title": {
+            ".validate": "newData.isString() && newData.val().length <= 200"
+          },
+          "content": {
+            ".validate": "newData.isString() && newData.val().length <= 200000"
+          },
+          "savedAt": {
+            ".validate": "newData.isNumber()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "tombstones": {
+      "$id": {
+        ".read": true,
+        ".write": "auth != null && !data.exists() && root.child('public/' + $id + '/owner').val() === auth.uid",
+        ".validate": "newData.isNumber()"
+      }
+    }
+  }
+}
